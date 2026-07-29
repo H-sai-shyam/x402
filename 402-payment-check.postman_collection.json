@@ -1,0 +1,330 @@
+{
+  "info": {
+    "name": "402 Payment Check API (Sabbpe)",
+    "description": "Spring Boot 402 Payment Required server integrated with Sabbpe payment gateway.\n\nFlow: GET /resource → 402 with Sabbpe payment link → pay on Sabbpe → Sabbpe calls callback → WebSocket notification.\n\nBase URL: http://localhost:8080",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_exporter_id": "opencode"
+  },
+  "item": [
+    {
+      "name": "1. Get Resource (No Payment — expect 402)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var jsonData = pm.response.json();",
+              "pm.test('Status is 402 Payment Required', function() {",
+              "    pm.response.to.have.status(402);",
+              "});",
+              "",
+              "pm.test('Response contains payment_link', function() {",
+              "    pm.expect(jsonData).to.have.property('payment_link');",
+              "});",
+              "",
+              "pm.test('Response contains session token', function() {",
+              "    pm.expect(jsonData).to.have.property('session');",
+              "});",
+              "",
+              "pm.collectionVariables.set('session', jsonData.session);",
+              "console.log('Session: ' + jsonData.session);",
+              "",
+              "if (jsonData.merchant_order_ref) {",
+              "    pm.collectionVariables.set('merchant_order_ref', jsonData.merchant_order_ref);",
+              "    console.log('Merchant Order Ref: ' + jsonData.merchant_order_ref);",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "protocolProfileBehavior": {
+        "disableBodyPruning": true
+      },
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/resource",
+          "host": ["{{base_url}}"],
+          "path": ["resource"]
+        },
+        "description": "Requests a protected resource without payment. Server calls Sabbpe /token and /initiate APIs, then returns 402 with the real Sabbpe payment URL."
+      },
+      "response": []
+    },
+    {
+      "name": "2. Simulate Sabbpe Callback (via session)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var jsonData = pm.response.json();",
+              "pm.test('Status is 200 OK', function() {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test('Callback acknowledged', function() {",
+              "    pm.expect(jsonData.success).to.be.true;",
+              "    pm.expect(jsonData).to.have.property('transaction_id');",
+              "});",
+              "",
+              "pm.collectionVariables.set('transaction_id', jsonData.transaction_id);",
+              "console.log('Transaction ID: ' + jsonData.transaction_id);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"session\": \"{{session}}\",\n    \"status\": \"completed\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/sabbpe/callback",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "sabbpe", "callback"]
+        },
+        "description": "Simulates Sabbpe's server-to-server callback after user completes payment. Uses the session token to identify the payment. In production, Sabbpe sends merchant_order_ref, but this endpoint also accepts session for testing."
+      },
+      "response": []
+    },
+    {
+      "name": "3. Get Resource (Paid — expect 200)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var jsonData = pm.response.json();",
+              "pm.test('Status is 200 OK', function() {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test('Response contains protected data', function() {",
+              "    pm.expect(jsonData.success).to.be.true;",
+              "    pm.expect(jsonData.data).to.eql('This is the protected resource you requested.');",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/resource?transaction_id={{transaction_id}}",
+          "host": ["{{base_url}}"],
+          "path": ["resource"],
+          "query": [
+            {
+              "key": "transaction_id",
+              "value": "{{transaction_id}}"
+            }
+          ]
+        },
+        "description": "Access the protected resource using the transaction_id from the callback. Should return 200 with the data."
+      },
+      "response": []
+    },
+    {
+      "name": "4. View Payment Status Page (WebSocket)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status is 200 OK', function() {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test('Response is HTML page', function() {",
+              "    pm.expect(pm.response.text()).to.include('Processing Payment');",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/payment/status?session={{session}}",
+          "host": ["{{base_url}}"],
+          "path": ["payment", "status"],
+          "query": [
+            {
+              "key": "session",
+              "value": "{{session}}"
+            }
+          ]
+        },
+        "description": "Open this URL in a browser after step 1 (before step 2) to see live WebSocket payment confirmation. The page connects via STOMP over SockJS and displays the result when the callback arrives."
+      },
+      "response": []
+    },
+    {
+      "name": "5. Simulate Sabbpe Callback (via merchant_order_ref)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var jsonData = pm.response.json();",
+              "pm.test('Status is 200 OK or 400 Bad Request', function() {",
+              "    pm.expect(pm.response.code).to.be.oneOf([200, 400]);",
+              "});",
+              "",
+              "if (pm.response.code === 200 && jsonData.success) {",
+              "    console.log('Payment marked successful via merchant_order_ref');",
+              "    pm.collectionVariables.set('transaction_id', jsonData.transaction_id);",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"merchant_order_ref\": \"{{merchant_order_ref}}\",\n    \"status\": \"success\",\n    \"transaction_id\": \"sabbpe-txn-001\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/sabbpe/callback",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "sabbpe", "callback"]
+        },
+        "description": "Alternative callback using merchant_order_ref as Sabbpe would send in production. Requires running step 1 first to get the merchant_order_ref (which is set as a collection variable)."
+      },
+      "response": []
+    },
+    {
+      "name": "6. Get Resource via x-transaction-id Header",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var jsonData = pm.response.json();",
+              "pm.test('Status is 200 OK', function() {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test('Response contains protected data', function() {",
+              "    pm.expect(jsonData.success).to.be.true;",
+              "    pm.expect(jsonData.data).to.eql('This is the protected resource you requested.');",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "x-transaction-id",
+            "value": "{{transaction_id}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/resource",
+          "host": ["{{base_url}}"],
+          "path": ["resource"]
+        },
+        "description": "Access the resource using x-transaction-id header instead of query parameter."
+      },
+      "response": []
+    },
+    {
+      "name": "7. Mock Fallback Pay (when Sabbpe unavailable)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var jsonData = pm.response.json();",
+              "pm.test('Status is 200 OK', function() {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "",
+              "pm.test('Response contains success and transaction_id', function() {",
+              "    pm.expect(jsonData.success).to.be.true;",
+              "    pm.expect(jsonData).to.have.property('transaction_id');",
+              "});",
+              "",
+              "pm.collectionVariables.set('transaction_id', jsonData.transaction_id);",
+              "console.log('Fallback transaction_id: ' + jsonData.transaction_id);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/x-www-form-urlencoded"
+          }
+        ],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "session",
+              "value": "{{session}}"
+            }
+          ]
+        },
+        "url": {
+          "raw": "{{base_url}}/pay",
+          "host": ["{{base_url}}"],
+          "path": ["pay"]
+        },
+        "description": "Mock payment fallback. Use this when Sabbpe gateway is unreachable and the 402 response includes payment_link: http://localhost:8080/pay?session=... (instead of a Sabbpe URL)."
+      },
+      "response": []
+    }
+  ],
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8080",
+      "type": "string"
+    },
+    {
+      "key": "session",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "transaction_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "merchant_order_ref",
+      "value": "",
+      "type": "string"
+    }
+  ]
+}
